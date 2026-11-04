@@ -1,13 +1,13 @@
 import SwiftUI
 import AppKit
+import CoreText
 
 struct ContentView: View {
     @Bindable var state: AppState
     @FocusState private var isFocused: Bool
     @State private var isPurgeHovered: Bool = false
-    /// Debounced display values to avoid re-computing stats on every keystroke.
+    /// Debounced display value to avoid re-computing stats on every keystroke.
     @State private var displayedCharCount: Int = 0
-    @State private var displayedWordCount: Int = 0
     @State private var statsDebounceTask: Task<Void, Never>? = nil
     
     var body: some View {
@@ -26,16 +26,18 @@ struct ContentView: View {
                     .scrollContentBackground(.hidden)
                     .font(state.fontForCurrentSize())
                     .focused($isFocused)
-                    .background(TextViewIntrospector())
+                    .background(TextViewIntrospector(state: state))
                     .foregroundColor(state.colorMode.textColor)
                 
-                HStack {
-                    HStack(spacing: 12) {
+                HStack(alignment: .center) {
+                    HStack(alignment: .center, spacing: 20) {
                         Button(action: {
                             state.showClipboardDrawer.toggle()
                         }) {
                             Image(systemName: state.showClipboardDrawer ? "sidebar.left" : "list.clipboard")
-                                .foregroundColor(state.showClipboardDrawer ? .accentColor : state.colorMode.textColor.opacity(0.7))
+                                .font(.system(size: 14.5))
+                                .frame(width: 18, height: 18)
+                                .foregroundColor(state.showClipboardDrawer ? .accentColor : state.colorMode.textColor.opacity(0.75))
                         }
                         .buttonStyle(.plain)
                         .help("Toggle Clipboard History Drawer")
@@ -44,19 +46,28 @@ struct ContentView: View {
                             state.isHeld.toggle()
                         }) {
                             Image(systemName: state.isHeld ? "pin.fill" : "pin")
-                                .foregroundColor(state.isHeld ? .accentColor : state.colorMode.textColor.opacity(0.7))
+                                .font(.system(size: 14.5))
+                                .frame(width: 18, height: 18)
+                                .foregroundColor(state.isHeld ? .accentColor : state.colorMode.textColor.opacity(0.75))
                         }
                         .buttonStyle(.plain)
                         .help(state.isHeld ? "Unpin window (currently held open)" : "Pin window open while you copy things")
                         
-                        Text("\(displayedCharCount) characters  •  \(displayedWordCount) words")
-                            .font(.system(size: 10, weight: .light))
+                        Text("\(displayedCharCount)")
+                            .font(.system(size: 12, weight: .regular, design: .rounded))
+                            .foregroundColor(state.colorMode.textColor.opacity(0.65))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .help("Character count")
                         
                         Button(action: {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(state.text, forType: .string)
                         }) {
                             Image(systemName: "doc.on.doc")
+                                .font(.system(size: 14.5))
+                                .frame(width: 18, height: 18)
+                                .foregroundColor(state.colorMode.textColor.opacity(0.75))
                         }
                         .buttonStyle(.plain)
                         .help("Copy all")
@@ -67,9 +78,39 @@ struct ContentView: View {
                             }
                         }) {
                             Image(systemName: "doc.on.clipboard")
+                                .font(.system(size: 14.5))
+                                .frame(width: 18, height: 18)
+                                .foregroundColor(state.colorMode.textColor.opacity(0.75))
                         }
                         .buttonStyle(.plain)
                         .help("Paste (replaces all)")
+                        
+                        Button(action: {
+                            Task {
+                                await state.performAIAction()
+                            }
+                        }) {
+                            if state.isProcessingAI {
+                                TimelineView(.periodic(from: .now, by: 0.08)) { context in
+                                    let step = Int(context.date.timeIntervalSinceReferenceDate / 0.08)
+                                    let discreteAngle = Double((step * 15) % 360)
+                                    TapeReelShape()
+                                        .fill(Color.accentColor)
+                                        .frame(width: 16.5, height: 16.5)
+                                        .rotationEffect(.degrees(discreteAngle))
+                                }
+                                .frame(width: 18, height: 18)
+                                .fixedSize()
+                            } else {
+                                TapeReelShape()
+                                    .fill(state.colorMode.textColor.opacity(0.8))
+                                    .frame(width: 16.5, height: 16.5)
+                                    .frame(width: 18, height: 18)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isProcessingAI)
+                        .help(state.aiButtonHelpText)
                     }
                     
                     Spacer()
@@ -80,6 +121,7 @@ struct ContentView: View {
                         Text(state.purgeDelay.shortLabel)
                             .font(.system(size: 10, weight: .semibold))
                             .underline()
+                            .lineLimit(1)
                             .foregroundColor(state.colorMode.textColor.opacity(isPurgeHovered ? 1.0 : 0.6))
                     }
                     .buttonStyle(.plain)
@@ -120,7 +162,6 @@ struct ContentView: View {
     
     private func updateStats() {
         displayedCharCount = state.text.count
-        displayedWordCount = state.text.split { $0.isWhitespace }.count
     }
 }
 
@@ -209,6 +250,8 @@ struct ClipboardDrawerView: View {
 }
 
 struct TextViewIntrospector: NSViewRepresentable {
+    var state: AppState
+    
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
@@ -218,11 +261,16 @@ struct TextViewIntrospector: NSViewRepresentable {
         return view
     }
     
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if state.textView == nil, let window = nsView.window {
+            findAndConfigureTextView(in: window.contentView)
+        }
+    }
     
     private func findAndConfigureTextView(in view: NSView?) {
         guard let view = view else { return }
         if let scrollView = view as? NSScrollView, let textView = scrollView.documentView as? NSTextView {
+            state.textView = textView
             textView.textContainerInset = NSSize(width: 12, height: 12)
             scrollView.drawsBackground = false
             scrollView.scrollerStyle = .overlay
@@ -245,5 +293,45 @@ struct TextViewIntrospector: NSViewRepresentable {
                 findAndConfigureTextView(in: subview)
             }
         }
+    }
+}
+
+/// Renders the ✇ (U+2707 Tape Drive) glyph as a vector Shape centered on its exact
+/// circular bounds so step-rotations pivot cleanly around the center hub without wobbling.
+struct TapeReelShape: Shape {
+    private static let rawGlyphPath: CGPath? = {
+        let attr = NSAttributedString(
+            string: "✇",
+            attributes: [.font: NSFont.systemFont(ofSize: 64)]
+        )
+        let line = CTLineCreateWithAttributedString(attr)
+        guard let runs = CTLineGetGlyphRuns(line) as? [CTRun],
+              let run = runs.first else { return nil }
+        let attributes = CTRunGetAttributes(run) as NSDictionary
+        guard let fontRef = attributes[kCTFontAttributeName] else { return nil }
+        let ctFont = fontRef as! CTFont
+        var glyph = CGGlyph()
+        CTRunGetGlyphs(run, CFRangeMake(0, 1), &glyph)
+        return CTFontCreatePathForGlyph(ctFont, glyph, nil)
+    }()
+    
+    func path(in rect: CGRect) -> Path {
+        guard let cgPath = Self.rawGlyphPath else { return Path() }
+        let bounds = cgPath.boundingBoxOfPath
+        guard bounds.width > 0, bounds.height > 0 else { return Path() }
+        
+        let scale = min(rect.width / bounds.width, rect.height / bounds.height)
+        var transform = CGAffineTransform.identity
+        // Center in target rect
+        transform = transform.translatedBy(x: rect.midX, y: rect.midY)
+        // Flip Y for SwiftUI coordinate space and scale to fit
+        transform = transform.scaledBy(x: scale, y: -scale)
+        // Translate glyph's exact visual center to origin (0, 0)
+        transform = transform.translatedBy(x: -bounds.midX, y: -bounds.midY)
+        
+        if let transformed = cgPath.copy(using: &transform) {
+            return Path(transformed)
+        }
+        return Path()
     }
 }

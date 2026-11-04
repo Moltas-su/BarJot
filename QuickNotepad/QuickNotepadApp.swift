@@ -125,22 +125,63 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // 4. Setup global shortcut
         setupGlobalShortcut()
         
-        // 5. Fallback: close popover when app loses focus.
-        // Fixes a bug where Apple Intelligence text selection overlays swallow
-        // the click-outside event, preventing .transient from dismissing the popover.
+        // 5. Fallback: close popover when app loses focus, unless Siri AI / Writing Tools is active.
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(appDidResignActive),
             name: NSApplication.didResignActiveNotification,
             object: nil
         )
+        
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(workspaceDidActivateApp(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+    }
+    
+    /// Returns true if macOS Writing Tools or Siri AI (com.apple.campo / com.apple.Siri) is currently active.
+    private func isSystemSiriOrWritingToolsActive() -> Bool {
+        if appState.textView?.isWritingToolsActive == true {
+            return true
+        }
+        let siriBundleIDs: Set<String> = [
+            "com.apple.campo",
+            "com.apple.CampoRemoteService",
+            "com.apple.Siri",
+            "com.apple.SiriNCService",
+            "com.apple.TextInputUI.xpc.CursorUIViewService"
+        ]
+        return NSWorkspace.shared.runningApplications.contains { app in
+            guard app.isActive, let bundleID = app.bundleIdentifier else { return false }
+            return siriBundleIDs.contains(bundleID) || bundleID.localizedCaseInsensitiveContains("writingtools")
+        }
     }
     
     @objc private func appDidResignActive() {
-        // Only close if not pinned open and not showing context menu.
-        guard !appState.alwaysOnTop, !appState.isHeld, !isShowingContextMenu else { return }
-        if popover.isShown {
-            popover.performClose(nil)
+        scheduleFocusLossCheck()
+    }
+    
+    @objc private func workspaceDidActivateApp(_ notification: Notification) {
+        guard popover.isShown else { return }
+        scheduleFocusLossCheck()
+    }
+    
+    private func scheduleFocusLossCheck() {
+        // Short delay allows macOS WindowServer to settle the newly active process
+        // (e.g., Siri AI / com.apple.campo or Writing Tools) before deciding to close.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, self.popover.isShown else { return }
+            guard !NSApp.isActive else { return }
+            guard !self.appState.alwaysOnTop,
+                  !self.appState.isHeld,
+                  !self.isShowingContextMenu,
+                  !self.appState.isProcessingAI,
+                  !self.isSystemSiriOrWritingToolsActive() else {
+                return
+            }
+            self.popover.close()
         }
     }
     
@@ -180,7 +221,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = statusItem?.button else { return }
         
         if popover.isShown {
-            popover.performClose(nil)
+            popover.close()
         } else {
             appState.cancelClear()
             popover.behavior = appState.alwaysOnTop ? .applicationDefined : .transient
@@ -207,7 +248,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func showContextMenu(from button: NSButton) {
         if popover.isShown {
             isShowingContextMenu = true
-            popover.performClose(nil)
+            popover.close()
         }
         
         let menu = NSMenu()
@@ -292,6 +333,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
     
     // MARK: - Popover Delegate
+    
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        if appState.alwaysOnTop || appState.isHeld || appState.isProcessingAI || isSystemSiriOrWritingToolsActive() {
+            return false
+        }
+        // If text is highlighted, veto immediate .transient mouse-down dismissal so clicking
+        // the floating Siri AI / Writing Tools selection pill doesn't close the popover.
+        // If the user actually clicked another app, scheduleFocusLossCheck() will close it 100ms later.
+        if let selectedRange = appState.textView?.selectedRange(), selectedRange.length > 0 {
+            return false
+        }
+        return true
+    }
     
     func popoverDidClose(_ notification: Notification) {
         // Reset the hold state whenever the popover closes so it never

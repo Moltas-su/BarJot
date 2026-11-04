@@ -10,6 +10,8 @@ import Sparkle
 struct SettingLabel: View {
     let title: String
     let helpText: String?
+    @State private var isShowingHelp = false
+    @State private var isHovering = false
     
     init(_ title: String, help: String? = nil) {
         self.title = title
@@ -17,14 +19,31 @@ struct SettingLabel: View {
     }
     
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             Text(title)
-            if helpText != nil {
-                Image(systemName: "questionmark.circle")
-                    .foregroundColor(.secondary)
+            if let helpText {
+                Image(systemName: isShowingHelp ? "questionmark.circle.fill" : "questionmark.circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(isShowingHelp ? Color.blue : (isHovering ? Color.primary : Color.secondary))
+                    .padding(2)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        isHovering = hovering
+                    }
+                    .onTapGesture {
+                        isShowingHelp.toggle()
+                    }
+                    .popover(isPresented: $isShowingHelp, arrowEdge: .bottom) {
+                        Text(helpText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: 220, alignment: .leading)
+                            .padding(12)
+                    }
             }
         }
-        .help(helpText ?? "")
     }
 }
 
@@ -36,12 +55,14 @@ struct SettingsView: View {
     
     enum SettingsTab: String, CaseIterable {
         case general = "General"
+        case siriAI = "Siri AI"
         case appearance = "Appearance"
         case about = "About"
         
         var icon: String {
             switch self {
             case .general: return "gearshape"
+            case .siriAI: return "recordingtape"
             case .appearance: return "paintpalette"
             case .about: return "info.circle"
             }
@@ -55,6 +76,12 @@ struct SettingsView: View {
                     Label(SettingsTab.general.rawValue, systemImage: SettingsTab.general.icon)
                 }
                 .tag(SettingsTab.general)
+            
+            SiriAISettingsTab(state: state)
+                .tabItem {
+                    Label(SettingsTab.siriAI.rawValue, systemImage: SettingsTab.siriAI.icon)
+                }
+                .tag(SettingsTab.siriAI)
             
             AppearanceSettingsTab(state: state)
                 .tabItem {
@@ -145,6 +172,74 @@ struct GeneralSettingsTab: View {
     }
 }
 
+// MARK: - Siri AI Tab
+
+struct SiriAISettingsTab: View {
+    @Bindable var state: AppState
+    
+    var body: some View {
+        Form {
+            Section {
+                Picker(selection: $state.aiActionPreset) {
+                    ForEach(AIActionPreset.allCases) { preset in
+                        Text(preset.label)
+                            .tag(preset)
+                    }
+                } label: {
+                    SettingLabel(
+                        "Toolbar Button (✇) Action",
+                        help: "Choose what the ✇ button in the notepad toolbar does to your text."
+                    )
+                }
+            } header: {
+                Text("Siri AI Action")
+            } footer: {
+                Text("Highlight specific text before clicking ✇ to only transform that selection, or click with nothing selected to transform the entire note. Press ⌘Z at any time to undo.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            
+            Section {
+                if state.aiActionPreset == .custom {
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $state.customAIPrompt)
+                            .font(.system(size: 13))
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .frame(minHeight: 110, maxHeight: 140)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color(NSColor.textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                            )
+                        
+                        if state.customAIPrompt.isEmpty {
+                            Text("Write your instructions for Siri AI here…\nFor example: \"Make this text funny\", \"Rewrite in Old English\", or \"Fix grammar and keep a casual tone.\"")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 10)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                } else {
+                    Text(state.aiActionPreset.defaultInstruction)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                }
+            } header: {
+                Text(state.aiActionPreset == .custom ? "Custom Prompt" : "Preset Instruction")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
 // MARK: - Appearance Tab
 
 struct AppearanceSettingsTab: View {
@@ -168,7 +263,7 @@ struct AppearanceSettingsTab: View {
                         .tag(mode)
                     }
                 } label: {
-                    SettingLabel("Color Mode", help: "Choose a beautiful theme. Liquid Glass uses the native macOS transparent blur effect.")
+                    SettingLabel("Color Mode", help: "Choose a beautiful theme for BarJot.")
                 }
                 
                 Picker(selection: $state.popoverSize) {
@@ -225,7 +320,7 @@ struct ThemePreviewView: View {
                         .font(state.fontForCurrentSize())
                         .foregroundColor(state.colorMode.textColor)
                     HStack {
-                        Text("47 characters  •  9 words")
+                        Text("47")
                             .font(.system(size: 9, weight: .light))
                         Spacer()
                         Text(state.purgeDelay.shortLabel)
@@ -293,7 +388,7 @@ struct AboutSettingsTab: View {
             
             Spacer()
             
-            Text("Made by Moltas")
+            Text("Made by Moltas-Su")
                 .font(.caption)
                 .foregroundStyle(.quaternary)
                 .padding(.bottom, 12)

@@ -2,6 +2,9 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 import Carbon.HIToolbox
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 // MARK: - Color Mode
 
@@ -9,11 +12,10 @@ enum ColorMode: String, CaseIterable, Identifiable {
     case system = "System"
     case light = "Light"
     case dark = "Dark"
-    case sepia = "Sepia"
-    case nord = "Nord"
-    case forest = "Forest"
     case liquidGlass = "Liquid Glass"
+    case sepia = "Sepia"
     case sunset = "Sunset"
+    case forest = "Forest"
     
     nonisolated var id: String { self.rawValue }
     
@@ -25,16 +27,14 @@ enum ColorMode: String, CaseIterable, Identifiable {
             return Color(red: 0.98, green: 0.98, blue: 0.98)
         case .dark:
             return Color(red: 0.11, green: 0.11, blue: 0.12)
-        case .sepia:
-            return Color(red: 0.96, green: 0.93, blue: 0.88)
-        case .nord:
-            return Color(red: 0.18, green: 0.20, blue: 0.25)
-        case .forest:
-            return Color(red: 0.10, green: 0.15, blue: 0.12)
         case .liquidGlass:
             return Color.clear
+        case .sepia:
+            return Color(red: 0.96, green: 0.93, blue: 0.88)
         case .sunset:
             return Color(red: 0.98, green: 0.90, blue: 0.85)
+        case .forest:
+            return Color(red: 0.10, green: 0.15, blue: 0.12)
         }
     }
     
@@ -46,16 +46,14 @@ enum ColorMode: String, CaseIterable, Identifiable {
             return Color(red: 0.1, green: 0.1, blue: 0.1)
         case .dark:
             return Color(red: 0.9, green: 0.9, blue: 0.9)
-        case .sepia:
-            return Color(red: 0.26, green: 0.19, blue: 0.11)
-        case .nord:
-            return Color(red: 0.88, green: 0.91, blue: 0.93)
-        case .forest:
-            return Color(red: 0.85, green: 0.90, blue: 0.87)
         case .liquidGlass:
             return Color.primary
+        case .sepia:
+            return Color(red: 0.26, green: 0.19, blue: 0.11)
         case .sunset:
             return Color(red: 0.35, green: 0.15, blue: 0.20)
+        case .forest:
+            return Color(red: 0.85, green: 0.90, blue: 0.87)
         }
     }
     
@@ -65,7 +63,7 @@ enum ColorMode: String, CaseIterable, Identifiable {
             return nil
         case .light, .sepia, .sunset:
             return .light
-        case .dark, .nord, .forest:
+        case .dark, .forest:
             return .dark
         }
     }
@@ -139,6 +137,39 @@ enum PurgeDelay: Int, CaseIterable, Identifiable {
         case .tenSeconds: return "Purges in 10s"
         case .thirtySeconds: return "Purges in 30s"
         case .never: return "Never purges"
+        }
+    }
+}
+
+// MARK: - AI Action Preset
+
+enum AIActionPreset: String, CaseIterable, Identifiable {
+    case fix = "Fix & Proofread"
+    case professional = "Make Professional"
+    case concise = "Make Concise"
+    case custom = "Custom"
+    
+    nonisolated var id: String { self.rawValue }
+    
+    var label: String {
+        switch self {
+        case .fix: return "Fix & Proofread"
+        case .professional: return "Make Professional"
+        case .concise: return "Make Concise"
+        case .custom: return "Custom Prompt…"
+        }
+    }
+    
+    var defaultInstruction: String {
+        switch self {
+        case .fix:
+            return "Proofread and fix any spelling, grammar, and punctuation mistakes in the following text while keeping its original meaning and tone"
+        case .professional:
+            return "Rewrite the following text so it sounds clear, polished, and professional"
+        case .concise:
+            return "Rewrite the following text to be more concise and direct while keeping all key points"
+        case .custom:
+            return "Proofread and fix the following text"
         }
     }
 }
@@ -262,6 +293,26 @@ class AppState {
         }
     }
     
+    var aiActionPreset: AIActionPreset = .fix {
+        didSet {
+            UserDefaults.standard.set(aiActionPreset.rawValue, forKey: "aiActionPreset")
+        }
+    }
+    
+    var customAIPrompt: String = "" {
+        didSet {
+            UserDefaults.standard.set(customAIPrompt, forKey: "customAIPrompt")
+        }
+    }
+    
+    /// Indicates whether the on-device Siri AI model is currently transforming text.
+    var isProcessingAI: Bool = false
+    
+    /// Weak reference to the underlying NSTextView, used to inspect selections,
+    /// check Writing Tools status, and apply undoable edits.
+    @ObservationIgnored
+    weak var textView: NSTextView?
+    
     /// Callback for when the popover size changes - set by AppDelegate.
     @ObservationIgnored
     var onPopoverSizeChanged: ((PopoverSize) -> Void)?
@@ -315,7 +366,7 @@ class AppState {
             
              📋 Clipboard History: Click the sidebar icon below to open your clipboard drawer. It silently saves everything you copy so you can pull it in later!
              📌 Sticky Note: Go to Settings (gear icon) and turn on "Always on Top" to keep this window open while you work in other apps.
-             🎨 Themes: Check out Settings (gear icon) to switch between gorgeous themes like Nord, Forest, and Sepia!
+             🎨 Themes: Check out Settings (gear icon) to switch between gorgeous themes like Sunset, Forest, and Sepia!
              💥 Auto-Purge: Heads up! When you click away to close this window, your text will automatically be deleted. You can also click the "Purges..." text in the bottom right to clear it manually.
             
             Go ahead and delete this text to get started. Happy scribbling!
@@ -377,6 +428,96 @@ class AppState {
         
         if UserDefaults.standard.object(forKey: "autoCheckForUpdates") != nil {
             self.autoCheckForUpdates = UserDefaults.standard.bool(forKey: "autoCheckForUpdates")
+        }
+        
+        if let savedPreset = UserDefaults.standard.string(forKey: "aiActionPreset"),
+           let preset = AIActionPreset(rawValue: savedPreset) {
+            self.aiActionPreset = preset
+        }
+        
+        if let savedCustomPrompt = UserDefaults.standard.string(forKey: "customAIPrompt") {
+            self.customAIPrompt = savedCustomPrompt
+        }
+    }
+    
+    /// Effective instruction sent to the on-device Siri AI model.
+    var effectiveAIPrompt: String {
+        if aiActionPreset == .custom {
+            let trimmed = customAIPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? AIActionPreset.custom.defaultInstruction : trimmed
+        }
+        return aiActionPreset.defaultInstruction
+    }
+    
+    /// Tooltip description for the toolbar Siri AI button.
+    var aiButtonHelpText: String {
+        if aiActionPreset == .custom {
+            let trimmed = customAIPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Siri AI: Custom Prompt" : "Siri AI: \(trimmed)"
+        }
+        return "Siri AI: \(aiActionPreset.rawValue)"
+    }
+    
+    /// Transforms either the currently highlighted text or the entire note using
+    /// Apple's on-device FoundationModels engine, preserving native Undo (⌘Z).
+    @MainActor
+    func performAIAction() async {
+        guard !isProcessingAI else { return }
+        
+        let nsText = (textView?.string ?? text) as NSString
+        guard nsText.length > 0 else { return }
+        
+        let selectedRange = textView?.selectedRange() ?? NSRange(location: 0, length: 0)
+        let targetRange: NSRange
+        if selectedRange.length > 0, selectedRange.location + selectedRange.length <= nsText.length {
+            targetRange = selectedRange
+        } else {
+            targetRange = NSRange(location: 0, length: nsText.length)
+        }
+        
+        let targetText = nsText.substring(with: targetRange)
+        guard !targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        
+        isProcessingAI = true
+        defer { isProcessingAI = false }
+        
+        #if canImport(FoundationModels)
+        if SystemLanguageModel.default.isAvailable {
+            do {
+                let session = LanguageModelSession(
+                    instructions: """
+                    You are a built-in writing assistant inside a macOS scratchpad app.
+                    Apply the requested transformation to the user's text.
+                    Return ONLY the final transformed text, with no introduction, no explanation, no markdown code blocks, and no surrounding quotation marks.
+                    """
+                )
+                let prompt = "\(effectiveAIPrompt):\n\n\(targetText)"
+                let response = try await session.respond(to: prompt)
+                let result = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !result.isEmpty else { return }
+                
+                if let tv = textView,
+                   let currentNS = tv.string as NSString?,
+                   targetRange.location + targetRange.length <= currentNS.length,
+                   tv.shouldChangeText(in: targetRange, replacementString: result) {
+                    tv.replaceCharacters(in: targetRange, with: result)
+                    tv.didChangeText()
+                    if selectedRange.length > 0 {
+                        tv.setSelectedRange(NSRange(location: targetRange.location, length: (result as NSString).length))
+                    }
+                } else {
+                    text = result
+                }
+                return
+            } catch {
+                print("[SiriAI] FoundationModels error: \(error)")
+            }
+        }
+        #endif
+        
+        // Fallback: open macOS native Writing Tools panel if available
+        if let tv = textView {
+            tv.showWritingTools(nil)
         }
     }
     

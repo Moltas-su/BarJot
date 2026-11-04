@@ -42,6 +42,7 @@ cat <<XML > docs/appcast.xml
         <language>en</language>
         <item>
             <title>Version $VERSION</title>
+            <description><![CDATA[$NOTES]]></description>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:version>$BUILD</sparkle:version>
             <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
@@ -57,7 +58,7 @@ cat <<XML > docs/appcast.xml
 XML
 
 echo "☁️ Committing and pushing to GitHub..."
-git add QuickNotepad/AppState.swift QuickNotepad/SettingsView.swift QuickNotepad/QuickNotepadApp.swift BarJot.xcodeproj/project.pbxproj docs/appcast.xml release_update.sh
+git add QuickNotepad/AppState.swift QuickNotepad/ContentView.swift QuickNotepad/SettingsView.swift QuickNotepad/QuickNotepadApp.swift BarJot.xcodeproj/project.pbxproj docs/appcast.xml release_update.sh
 git commit -m "Bump version to $VERSION, update appcast"
 git push origin main
 

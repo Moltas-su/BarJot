@@ -6,15 +6,21 @@
         <description>Most recent changes with links to updates.</description>
         <language>en</language>
         <item>
-            <title>Version 1.4.2</title>
+            <title>Version 2.0</title>
+            <description><![CDATA[BarJot 2.0: New features and updates for macOS 27.
+
+The highlight feature is of course Siri AI. There is now a dedicated button in the toolbar that can proofread and fix your text, make it sound more professional, make it concise, or follow any custom instruction you write in the new Siri AI settings tab.
+
+Bug fixes and improvements:
+Fixed an issue on macOS 27 where highlighting text and using Siri AI caused the BarJot window to close. Simplified the bottom toolbar, made question mark help icons clickable in Settings, and cleaned up the theme presets.]]></description>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:version>5</sparkle:version>
-            <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
-            <pubDate>Tue, 29 Sep 2026 00:41:53 +0000</pubDate>
-            <enclosure url="https://github.com/moltas-su/BarJot/releases/download/v1.4.2/BarJot-1.4.2.dmg"
-                       sparkle:version="5"
-                       sparkle:shortVersionString="1.4.2"
-                       sparkle:edSignature="kiaXsRMb/ENXIlvJlcPsVdHLumeJ0gg0BPX5b7BQTyIqTsiR7VfKhilrSOQMtbnfZHhNvHg5FCdESlIgghiDAA==" length="14554539"
+            <sparkle:version>6</sparkle:version>
+            <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+            <pubDate>Wed, 04 Nov 2026 03:10:50 +0000</pubDate>
+            <enclosure url="https://github.com/moltas-su/BarJot/releases/download/v2.0/BarJot-2.0.dmg"
+                       sparkle:version="6"
+                       sparkle:shortVersionString="2.0"
+                       sparkle:edSignature="v7nOboW2+R+bxEJ1kRf16fIXvAWItx9V7l1NdZoq9cX7hjF0NQruYkZ90hrGxLsf5COsqXOkG4a5VVTgj/2aDQ==" length="14617753"
                        type="application/octet-stream" />
         </item>
     </channel>
