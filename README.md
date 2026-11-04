@@ -32,6 +32,9 @@ BarJot lives in the macOS menu bar and opens on demand — no windows cluttering
 **Quick Access**
 Open BarJot from the menu bar icon or with a custom global keyboard shortcut. The window appears instantly, regardless of which application is in focus.
 
+**Siri AI Integration**
+Transform notes with one click using on-device Apple Intelligence. Proofread and fix spelling/grammar, make text sound more professional, condense long notes, or provide your own custom instructions in Settings. Works on selected text or the entire note with full undo (⌘Z) support.
+
 **Auto-Purge**
 Content is automatically deleted when the window closes. The delay is configurable from immediate to 30 seconds, with an optional audio cue confirming the clear.
 
