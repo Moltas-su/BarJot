@@ -141,6 +141,24 @@ enum PurgeDelay: Int, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Settings Tab
+
+enum SettingsTab: String, CaseIterable {
+    case general = "General"
+    case siriAI = "Siri AI"
+    case appearance = "Appearance"
+    case about = "About"
+    
+    var icon: String {
+        switch self {
+        case .general: return "gearshape"
+        case .siriAI: return "recordingtape"
+        case .appearance: return "paintpalette"
+        case .about: return "info.circle"
+        }
+    }
+}
+
 // MARK: - AI Action Preset
 
 enum AIActionPreset: String, CaseIterable, Identifiable {
@@ -308,10 +326,34 @@ class AppState {
     /// Indicates whether the on-device Siri AI model is currently transforming text.
     var isProcessingAI: Bool = false
     
+    /// Brief error message shown in the notepad if Siri AI fails.
+    var aiErrorMessage: String? = nil
+    @ObservationIgnored private var aiErrorWorkItem: DispatchWorkItem?
+    
+    /// Selected tab in the Settings window (session-only).
+    var selectedSettingsTab: SettingsTab = .general
+    
+    /// Incrementing counter to request focus on the custom prompt editor in Settings.
+    var focusCustomPromptTrigger: Int = 0
+    
+    /// True when Custom Prompt mode is selected without any non-whitespace instructions.
+    var isCustomPromptBlank: Bool {
+        customAIPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    
+    /// True when Siri AI is set to Custom Prompt but has no prompt text yet.
+    var hasInvalidCustomPrompt: Bool {
+        aiActionPreset == .custom && isCustomPromptBlank
+    }
+    
     /// Weak reference to the underlying NSTextView, used to inspect selections,
     /// check Writing Tools status, and apply undoable edits.
     @ObservationIgnored
     weak var textView: NSTextView?
+    
+    /// Callback to open Settings directly to the Siri AI tab - set by AppDelegate.
+    @ObservationIgnored
+    var onOpenSiriAISettingsRequested: (() -> Void)?
     
     /// Callback for when the popover size changes - set by AppDelegate.
     @ObservationIgnored
@@ -438,24 +480,48 @@ class AppState {
         if let savedCustomPrompt = UserDefaults.standard.string(forKey: "customAIPrompt") {
             self.customAIPrompt = savedCustomPrompt
         }
+        
+        // Never allow Custom mode to stay active with a blank custom prompt.
+        if self.hasInvalidCustomPrompt {
+            self.aiActionPreset = .fix
+        }
     }
     
     /// Effective instruction sent to the on-device Siri AI model.
     var effectiveAIPrompt: String {
         if aiActionPreset == .custom {
             let trimmed = customAIPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? AIActionPreset.custom.defaultInstruction : trimmed
+            return trimmed.isEmpty ? AIActionPreset.fix.defaultInstruction : trimmed
         }
         return aiActionPreset.defaultInstruction
     }
     
     /// Tooltip description for the toolbar Siri AI button.
     var aiButtonHelpText: String {
+        if hasInvalidCustomPrompt {
+            return "Siri AI: Custom prompt cannot be blank — click to enter instructions in Settings"
+        }
         if aiActionPreset == .custom {
             let trimmed = customAIPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? "Siri AI: Custom Prompt" : "Siri AI: \(trimmed)"
+            return "Siri AI: \(trimmed)"
         }
         return "Siri AI: \(aiActionPreset.rawValue)"
+    }
+    
+    func showAIError(_ message: String) {
+        aiErrorWorkItem?.cancel()
+        aiErrorMessage = message
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.aiErrorMessage = nil
+        }
+        aiErrorWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: workItem)
+    }
+    
+    func dismissAIError() {
+        aiErrorWorkItem?.cancel()
+        aiErrorWorkItem = nil
+        aiErrorMessage = nil
     }
     
     /// Transforms either the currently highlighted text or the entire note using
@@ -463,17 +529,20 @@ class AppState {
     @MainActor
     func performAIAction() async {
         guard !isProcessingAI else { return }
+        dismissAIError()
         
-        let nsText = (textView?.string ?? text) as NSString
+        if hasInvalidCustomPrompt {
+            onOpenSiriAISettingsRequested?()
+            return
+        }
+        
+        let originalText = textView?.string ?? text
+        let nsText = originalText as NSString
         guard nsText.length > 0 else { return }
         
         let selectedRange = textView?.selectedRange() ?? NSRange(location: 0, length: 0)
-        let targetRange: NSRange
-        if selectedRange.length > 0, selectedRange.location + selectedRange.length <= nsText.length {
-            targetRange = selectedRange
-        } else {
-            targetRange = NSRange(location: 0, length: nsText.length)
-        }
+        let hasSelection = selectedRange.length > 0 && selectedRange.location + selectedRange.length <= nsText.length
+        let targetRange = hasSelection ? selectedRange : NSRange(location: 0, length: nsText.length)
         
         let targetText = nsText.substring(with: targetRange)
         guard !targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -487,23 +556,44 @@ class AppState {
                 let session = LanguageModelSession(
                     instructions: """
                     You are a built-in writing assistant inside a macOS scratchpad app.
-                    Apply the requested transformation to the user's text.
+                    Follow this instruction on the user's text: \(effectiveAIPrompt)
                     Return ONLY the final transformed text, with no introduction, no explanation, no markdown code blocks, and no surrounding quotation marks.
                     """
                 )
-                let prompt = "\(effectiveAIPrompt):\n\n\(targetText)"
-                let response = try await session.respond(to: prompt)
+                let response = try await session.respond(to: targetText)
                 let result = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !result.isEmpty else { return }
+                guard !result.isEmpty else {
+                    showAIError("Siri AI returned an empty response.")
+                    return
+                }
                 
-                if let tv = textView,
-                   let currentNS = tv.string as NSString?,
-                   targetRange.location + targetRange.length <= currentNS.length,
-                   tv.shouldChangeText(in: targetRange, replacementString: result) {
-                    tv.replaceCharacters(in: targetRange, with: result)
-                    tv.didChangeText()
-                    if selectedRange.length > 0 {
-                        tv.setSelectedRange(NSRange(location: targetRange.location, length: (result as NSString).length))
+                if let tv = textView {
+                    let currentString = tv.string
+                    let currentNS = currentString as NSString
+                    let replaceRange: NSRange?
+                    if currentString == originalText,
+                       targetRange.location + targetRange.length <= currentNS.length {
+                        replaceRange = targetRange
+                    } else if !hasSelection {
+                        replaceRange = NSRange(location: 0, length: currentNS.length)
+                    } else {
+                        replaceRange = nil
+                    }
+                    
+                    if let range = replaceRange,
+                       tv.shouldChangeText(in: range, replacementString: result) {
+                        tv.replaceCharacters(in: range, with: result)
+                        tv.didChangeText()
+                        if tv.string != text {
+                            text = tv.string
+                        }
+                        if hasSelection {
+                            tv.setSelectedRange(NSRange(location: range.location, length: (result as NSString).length))
+                        }
+                    } else if replaceRange == nil {
+                        showAIError("Note changed while Siri AI was running.")
+                    } else {
+                        text = result
                     }
                 } else {
                     text = result
@@ -511,13 +601,18 @@ class AppState {
                 return
             } catch {
                 print("[SiriAI] FoundationModels error: \(error)")
+                showAIError("Siri AI couldn't transform this text.")
+                return
             }
         }
         #endif
         
-        // Fallback: open macOS native Writing Tools panel if available
+        // Fallback: open macOS native Writing Tools panel if on-device model is unavailable.
         if let tv = textView {
+            tv.window?.makeFirstResponder(tv)
             tv.showWritingTools(nil)
+        } else {
+            showAIError("Apple Intelligence is not available on this Mac.")
         }
     }
     
@@ -525,6 +620,7 @@ class AppState {
         if !text.isEmpty {
             text = ""
             if playSoundEffects {
+                purgeSound?.stop()
                 purgeSound?.play()
             }
         }

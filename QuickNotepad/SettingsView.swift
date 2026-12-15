@@ -51,26 +51,11 @@ struct SettingLabel: View {
 
 struct SettingsView: View {
     @Bindable var state: AppState
-    @State private var selectedTab: SettingsTab = .general
-    
-    enum SettingsTab: String, CaseIterable {
-        case general = "General"
-        case siriAI = "Siri AI"
-        case appearance = "Appearance"
-        case about = "About"
-        
-        var icon: String {
-            switch self {
-            case .general: return "gearshape"
-            case .siriAI: return "recordingtape"
-            case .appearance: return "paintpalette"
-            case .about: return "info.circle"
-            }
-        }
-    }
+    @State private var showBlankPromptAlert = false
+    @State private var pendingTab: SettingsTab?
     
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: $state.selectedSettingsTab) {
             GeneralSettingsTab(state: state)
                 .tabItem {
                     Label(SettingsTab.general.rawValue, systemImage: SettingsTab.general.icon)
@@ -95,7 +80,29 @@ struct SettingsView: View {
                 }
                 .tag(SettingsTab.about)
         }
-        .frame(width: 460, height: 340)
+        .frame(width: 460, height: 350)
+        .onChange(of: state.selectedSettingsTab) { oldTab, newTab in
+            if oldTab == .siriAI, newTab != .siriAI, state.hasInvalidCustomPrompt {
+                pendingTab = newTab
+                state.selectedSettingsTab = .siriAI
+                showBlankPromptAlert = true
+            }
+        }
+        .alert("Custom Prompt Cannot Be Blank", isPresented: $showBlankPromptAlert) {
+            Button("Type Prompt", role: .cancel) {
+                pendingTab = nil
+                state.focusCustomPromptTrigger += 1
+            }
+            Button("Switch to Fix & Proofread") {
+                state.aiActionPreset = .fix
+                if let tab = pendingTab {
+                    state.selectedSettingsTab = tab
+                }
+                pendingTab = nil
+            }
+        } message: {
+            Text("You selected Custom Prompt, which requires instructions. Type a prompt or switch back to Fix & Proofread.")
+        }
     }
 }
 
@@ -176,6 +183,13 @@ struct GeneralSettingsTab: View {
 
 struct SiriAISettingsTab: View {
     @Bindable var state: AppState
+    @FocusState private var isCustomPromptFocused: Bool
+    
+    private func focusCustomPromptEditor() {
+        DispatchQueue.main.async {
+            isCustomPromptFocused = true
+        }
+    }
     
     var body: some View {
         Form {
@@ -205,15 +219,21 @@ struct SiriAISettingsTab: View {
                         TextEditor(text: $state.customAIPrompt)
                             .font(.system(size: 13))
                             .scrollContentBackground(.hidden)
+                            .focused($isCustomPromptFocused)
                             .padding(6)
-                            .frame(minHeight: 110, maxHeight: 140)
+                            .frame(minHeight: 100, maxHeight: 130)
                             .background(
                                 RoundedRectangle(cornerRadius: 6)
                                     .fill(Color(NSColor.textBackgroundColor))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                                    .strokeBorder(
+                                        state.hasInvalidCustomPrompt
+                                            ? Color.red.opacity(0.8)
+                                            : Color.primary.opacity(0.15),
+                                        lineWidth: state.hasInvalidCustomPrompt ? 1.5 : 1
+                                    )
                             )
                         
                         if state.customAIPrompt.isEmpty {
@@ -234,9 +254,38 @@ struct SiriAISettingsTab: View {
                 }
             } header: {
                 Text(state.aiActionPreset == .custom ? "Custom Prompt" : "Preset Instruction")
+            } footer: {
+                if state.hasInvalidCustomPrompt {
+                    HStack(spacing: 6) {
+                        Label("Custom prompt cannot be blank — type instructions above.", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                        Spacer()
+                        Button("Use Fix & Proofread") {
+                            state.aiActionPreset = .fix
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                    }
+                }
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            if state.hasInvalidCustomPrompt {
+                focusCustomPromptEditor()
+            }
+        }
+        .onChange(of: state.aiActionPreset) { _, newPreset in
+            if newPreset == .custom {
+                focusCustomPromptEditor()
+            }
+        }
+        .onChange(of: state.focusCustomPromptTrigger) { _, _ in
+            if state.aiActionPreset == .custom {
+                focusCustomPromptEditor()
+            }
+        }
     }
 }
 

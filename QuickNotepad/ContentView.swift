@@ -29,6 +29,27 @@ struct ContentView: View {
                     .background(TextViewIntrospector(state: state))
                     .foregroundColor(state.colorMode.textColor)
                 
+                if let aiError = state.aiErrorMessage {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                        Text(aiError)
+                            .font(.system(size: 11))
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            state.dismissAIError()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .foregroundColor(.orange)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                }
+                
                 HStack(alignment: .center) {
                     HStack(alignment: .center, spacing: 20) {
                         Button(action: {
@@ -103,7 +124,7 @@ struct ContentView: View {
                                 .fixedSize()
                             } else {
                                 TapeReelShape()
-                                    .fill(state.colorMode.textColor.opacity(0.8))
+                                    .fill(state.hasInvalidCustomPrompt ? Color.orange : state.colorMode.textColor.opacity(0.8))
                                     .frame(width: 16.5, height: 16.5)
                                     .frame(width: 18, height: 18)
                             }
@@ -262,8 +283,13 @@ struct TextViewIntrospector: NSViewRepresentable {
     }
     
     func updateNSView(_ nsView: NSView, context: Context) {
-        if state.textView == nil, let window = nsView.window {
-            findAndConfigureTextView(in: window.contentView)
+        if let window = nsView.window, state.textView == nil || state.textView?.window !== window {
+            DispatchQueue.main.async {
+                guard let currentWindow = nsView.window else { return }
+                if state.textView == nil || state.textView?.window !== currentWindow {
+                    findAndConfigureTextView(in: currentWindow.contentView)
+                }
+            }
         }
     }
     
@@ -316,7 +342,8 @@ struct TapeReelShape: Shape {
     }()
     
     func path(in rect: CGRect) -> Path {
-        guard let cgPath = Self.rawGlyphPath else { return Path() }
+        guard rect.width > 0, rect.height > 0,
+              let cgPath = Self.rawGlyphPath else { return Path() }
         let bounds = cgPath.boundingBoxOfPath
         guard bounds.width > 0, bounds.height > 0 else { return Path() }
         
